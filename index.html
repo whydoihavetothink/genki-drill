@@ -164,6 +164,17 @@ details.card .in{padding:0 18px 16px}
 .score{position:sticky;bottom:12px;margin-top:20px;background:var(--ink);color:var(--bg);border-radius:14px;padding:12px 18px;display:flex;align-items:center;gap:14px}
 .score b{font-size:22px}
 .center{text-align:center}
+.strip-wrap{overflow:hidden;background:var(--soft);border-radius:12px;padding:16px 0 10px;margin-top:6px}
+.strip{display:flex;transition:transform .22s ease}
+.si{flex:0 0 76px;text-align:center;opacity:.3;transition:opacity .2s,transform .2s}
+.si b{display:block;font:500 38px/1.25 var(--jp)}
+.si small{display:block;height:22px;font-size:14px;font-weight:600;color:inherit}
+.strip.rom .si b{font:650 21px/2.2 var(--ui)} .strip.rom .si small{font:500 19px/1.1 var(--jp)}
+.si.cur{opacity:1;transform:scale(1.22)} .si.ok{opacity:.85;color:var(--ok)} .si.bad{opacity:.85;color:var(--red)}
+.prow{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.prow:last-child{border-bottom:0}
+.prow>div{flex:1 1 190px} .prow small{display:block;color:var(--mute);font-size:13px}
+.prow.sk b{color:var(--mute);text-decoration:line-through}
 /* phones & touch */
 body{touch-action:manipulation;-webkit-text-size-adjust:100%}
 svg.tr,.btn,.opt,.tile,.kc,.nav button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -186,8 +197,8 @@ svg.tr,.btn,.opt,.tile,.kc,.nav button{-webkit-user-select:none;user-select:none
   .top-in{padding:8px 14px}
   .imehint summary{cursor:pointer;font-weight:600;padding:4px 0}
   .gear{display:block}
-  .nav{position:fixed;left:0;right:0;bottom:0;margin:0;z-index:6;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);padding:4px 6px calc(4px + env(safe-area-inset-bottom))}
-  .nav button{display:none;flex-direction:column;align-items:center;font-size:11px;padding:3px 0;border-radius:10px}
+  .nav{position:fixed;left:0;right:0;bottom:0;margin:0;z-index:6;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(6,1fr);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  .nav button{display:none;flex-direction:column;align-items:center;font-size:10.5px;padding:3px 0;border-radius:10px;white-space:nowrap}
   .nav button.mp{display:flex}
   .nav .ic{display:block;font:600 20px/1.25 var(--jp)}
   main{padding:14px 14px calc(92px + env(safe-area-inset-bottom))}

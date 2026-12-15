@@ -134,17 +134,17 @@ const DAY = 864e5, INT = [0, 10 * 60e3, DAY, 2 * DAY, 4 * DAY, 8 * DAY, 16 * DAY
 let S = load();
 function load() {
   let d = {}; try { d = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { }
-  return Object.assign({ cards: {}, gen: {}, days: {}, exams: [], set: { lang: 'both' } }, d);
+  return Object.assign({ cards: {}, gen: {}, days: {}, exams: [], skip: {}, set: { lang: 'both' } }, d);
 }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const box = id => (S.cards[id] || {}).b || 0;
 const seen = id => !!S.cards[id];
 const isDue = id => seen(id) && S.cards[id].d <= Date.now();
-function grade(id, ok) {
+function grade(id, ok, place) {
   const d = S.days[today()] = S.days[today()] || { n: 0, ok: 0 }; d.n++; if (ok) d.ok++;
   if (id.startsWith('gen:')) { const g = S.gen[id] = S.gen[id] || []; g.push(ok ? 1 : 0); if (g.length > 12) g.shift(); }
-  else { const c = S.cards[id] = S.cards[id] || { b: 0, ok: 0, bad: 0 }; if (ok) { c.b = c.b === 0 ? 2 : Math.min(6, c.b + 1); c.ok++; } else { c.b = 1; c.bad++; } c.d = Date.now() + INT[c.b]; }
+  else { const c = S.cards[id] = S.cards[id] || { b: 0, ok: 0, bad: 0 }; if (ok) { c.b = place ? Math.max(c.b, 5) : c.b === 0 ? 2 : Math.min(6, c.b + 1); c.ok++; } else { c.b = 1; c.bad++; } c.d = Date.now() + (place ? (ok ? INT[c.b] * (.6 + Math.random() * .8) : 0) : INT[c.b]); }
   save();
 }
 function streak() { let n = 0; const d = new Date(); if (!S.days[today()]) d.setDate(d.getDate() - 1); for (; ;) { const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (!S.days[k]) break; n++; d.setDate(d.getDate() - 1); } return n; }
@@ -272,7 +272,9 @@ const KATA = HIRA.map(toKata);
 const vocabAnswers = kana => kana.replace(/〜/g, '').split('／').map(s => s.trim());
 const drawable = s => [...s].filter(c => window.STROKES[c]).join('');
 const ALL = []; const BYID = {};
-const reg = c => { ALL.push(c); BYID[c.id] = c; };
+const grpOf = c => { const p = c.id.split(':'), last = p[p.length - 1]; return p[0] === 'k' ? `${c.cat}:${last}` : p[0] === 'v' ? (last === 'hw' ? 'hand' : `vocab:${c.deck}:${last}`) : p[0] === 'kj' ? (last === 'mean' ? 'kanji:chars' : 'kanji:charw') : p[0] === 'kw' ? `kanji:${last}` : p[0] === 'tr' ? `trans:${last}` : 'grammar'; };
+const reg = c => { c.grp = grpOf(c); ALL.push(c); BYID[c.id] = c; };
+const skipped = c => !!(c && S.skip[c.grp]);
 const CATS = [['hira', 'Hiragana', 'ひらがな'], ['kata', 'Katakana', 'カタカナ'], ['vocab', 'Vocabulary', 'たんご'], ['kanji', 'Kanji', 'かんじ'], ['trans', 'Transcription', 'ローマじ'], ['grammar', 'Grammar', 'ぶんぽう'], ['hand', 'Handwriting', 'かく']];
 
 function mcCard(tag, q, answer, wrongs, extra = {}) { return { kind: 'mc', tag, q, answer, options: shuffle([answer, ...wrongs]), ...extra }; }
@@ -280,8 +282,8 @@ function mcCard(tag, q, answer, wrongs, extra = {}) { return { kind: 'mc', tag, 
   const name = cat === 'hira' ? 'hiragana' : 'katakana', rom = bothRomaji(ch);
   reg({ id: `k:${ch}:read`, cat, ch, intro: () => ({ kind: 'learn', tag: `New ${name}`, html: `<div class="jpbig">${ch}</div><div class="txt">${rom}</div><div class="hint">Watch the stroke order, then trace it.</div>`, chars: ch, say: ch }),
     make: () => ({ kind: 'latin', tag: `How do you read this ${name}?`, q: `<div class="jpbig">${ch}</div>`, expectKana: ch, show: hepburn(ch), say: ch }) });
-  reg({ id: `k:${ch}:write`, cat, ch, req: `k:${ch}:read`,
-    make: () => ({ kind: 'draw', tag: `Write in ${name}`, q: `<div class="txt">${rom}</div>`, chars: ch, guide: false, say: ch }) });
+  reg({ id: `k:${ch}:write`, cat, ch, req: `k:${ch}:read`, intro: () => S.skip[`${cat}:read`] ? { kind: 'learn', tag: `How to write this ${name}`, html: `<div class="jpbig">${ch}</div><div class="txt">${rom}</div><div class="hint">Watch the stroke order, then trace it.</div>`, chars: ch, say: ch } : null,
+    make: () => ({ kind: 'draw', tag: `Write in ${name}`, q: `<div class="txt">${kanaLabel(ch)}</div>`, chars: ch, guide: false, say: ch }) });
 }));
 window.DECKS.forEach(deck => deck.rows.forEach(([kana, kanji, cz, en]) => {
   const base = `v:${deck.id}:${kana}`, answers = vocabAnswers(kana), plain = answers[0];
@@ -336,17 +338,17 @@ const numCard = () => {
 };
 
 /* ───────────── picking cards ───────────── */
-const eligibleNew = c => !seen(c.id) && (!c.req || box(c.req) >= 2);
+const eligibleNew = c => !skipped(c) && !seen(c.id) && (!c.req || box(c.req) >= 2 || skipped(BYID[c.req]));
 const newOf = (f, n) => ALL.filter(c => f(c) && eligibleNew(c)).slice(0, n);
-const dueOf = (f, n) => ALL.filter(c => f(c) && isDue(c.id)).sort((a, b) => S.cards[a.id].d - S.cards[b.id].d).slice(0, n);
+const dueOf = (f, n) => ALL.filter(c => f(c) && !skipped(c) && isDue(c.id)).sort((a, b) => S.cards[a.id].d - S.cards[b.id].d).slice(0, n);
 function expand(defs) { // add intro cards before brand-new items
   const out = [];
-  defs.forEach(c => { if (!seen(c.id) && c.intro) out.push({ ...c.intro(), noGrade: true }); out.push({ ...c.make(), id: c.id }); });
+  defs.forEach(c => { const it = !seen(c.id) && c.intro && c.intro(); if (it) out.push({ ...it, noGrade: true }); out.push({ ...c.make(), id: c.id }); });
   return out;
 }
 function practiceSet(f, n = 14) {
   let d = dueOf(f, n), nw = newOf(f, Math.max(4, n - d.length)).slice(0, Math.max(0, n - d.length));
-  if (nw.length < 3 && d.length + nw.length < 6) nw = nw.concat(ALL.filter(c => f(c) && seen(c.id) && !isDue(c.id)).sort((a, b) => box(a.id) - box(b.id) || S.cards[a.id].d - S.cards[b.id].d).slice(0, n - d.length - nw.length));
+  if (nw.length < 3 && d.length + nw.length < 6) nw = nw.concat(ALL.filter(c => f(c) && !skipped(c) && seen(c.id) && !isDue(c.id)).sort((a, b) => box(a.id) - box(b.id) || S.cards[a.id].d - S.cards[b.id].d).slice(0, n - d.length - nw.length));
   return expand([...shuffle(d), ...nw]);
 }
 function todaySet() {
@@ -359,7 +361,7 @@ function todaySet() {
 }
 function catStats(f) {
   const cs = ALL.filter(f); let m = 0, l = 0, d = 0;
-  cs.forEach(c => { const b = box(c.id); if (b >= 3) m++; else if (b >= 1) l++; if (isDue(c.id)) d++; });
+  cs.forEach(c => { if (skipped(c)) return m++; const b = box(c.id); if (b >= 3) m++; else if (b >= 1) l++; if (isDue(c.id)) d++; });
   return { total: cs.length, m, l, d };
 }
 const barHTML = st => `<div class="bar"><i class="m" style="width:${100 * st.m / st.total}%"></i><i class="l" style="width:${100 * st.l / st.total}%"></i></div>`;
@@ -455,7 +457,7 @@ function FreeDraw(host) {
 /* ───────────── session runner ───────────── */
 let keyHandler = null;
 document.addEventListener('keydown', e => keyHandler && keyHandler(e));
-function runSession(cards, title, back = 'home', again = 'today') {
+function runSession(cards, title, back = 'home', again = 'today', opt = {}) {
   if (!cards.length) { app.innerHTML = `<div class="card center"><h2>Nothing to practise here right now 🎉</h2><p class="sub">Everything in this section is learned and not yet due for review.</p><button class="btn pri" data-go="${back}">Back</button></div>`; return; }
   const queue = [...cards]; let i = 0, right = 0, answered = 0; const missed = [];
   setNav(''); document.body.classList.add('focus');
@@ -477,13 +479,13 @@ function runSession(cards, title, back = 'home', again = 'today') {
     function finish(ok, o = {}) {
       if (locked) return; locked = true;
       if (!c.noGrade) {
-        if (!c.retry) { answered++; if (ok) right++; if (c.id) grade(c.id, ok); }
-        if (!ok) { missed.push(o.missed || (c.show ? `${c.show}` : c.answer || c.chars || '')); queue.splice(Math.min(queue.length, i + 4), 0, { ...c, retry: true, options: c.options && shuffle(c.options) }); }
+        if (!c.retry) { answered++; if (ok) right++; if (c.id) grade(c.id, ok, opt.place); }
+        if (!ok) { missed.push(o.missed || (c.show ? `${c.show}` : c.answer || c.chars || '')); if (!opt.place) queue.splice(Math.min(queue.length, i + 4), 0, { ...c, retry: true, options: c.options && shuffle(c.options) }); }
       }
       fb.innerHTML = `<div class="fb ${ok ? 'good' : 'bad'}"><b>${ok ? (o.okText || 'Correct!') : (o.badText || 'Not quite')}</b>${o.ans ? `<span class="ans">${o.ans}</span>` : ''}${c.say ? sayBtn(c.say) : ''}<span class="sp"></span>
         ${!ok && o.override ? '<button class="btn sm" id="ovr">I was right</button>' : ''}<button class="btn pri" id="nx">Continue${ENTER}</button>${o.ex ? `<div class="ex">${o.ex}</div>` : ''}</div>`;
       $('#nx').onclick = next; $('#nx').focus();
-      if ($('#ovr')) $('#ovr').onclick = () => { if (!c.retry && !c.noGrade) { right++; if (c.id) grade(c.id, true); } const k = queue.findIndex((x, j) => j > i && x.retry && x.id === c.id && x.q === c.q); if (k > 0) queue.splice(k, 1); missed.pop(); next(); };
+      if ($('#ovr')) $('#ovr').onclick = () => { if (!c.retry && !c.noGrade) { right++; if (c.id) grade(c.id, true, opt.place); } const k = queue.findIndex((x, j) => j > i && x.retry && x.id === c.id && x.q === c.q); if (k > 0) queue.splice(k, 1); missed.pop(); next(); };
       keyHandler = e => { if (e.key === 'Enter') { e.preventDefault(); next(); } };
     }
     keyHandler = null;
@@ -531,9 +533,93 @@ function runSession(cards, title, back = 'home', again = 'today') {
   show();
 }
 
+/* ───────────── quick kana stream (type the reading / draw from romaji) ───────────── */
+const kanaLabel = ch => ({ ぢ: 'ji <small>(d-row · di)</small>', づ: 'zu <small>(d-row · du)</small>', を: 'wo <small>(particle “o”)</small>' }[toHira(ch)] || bothRomaji(ch));
+const kanaShort = ch => ({ ぢ: 'di', づ: 'du', を: 'wo' }[toHira(ch)] || hepburn(ch));
+function kanaForms(ch) { const h = toHira(ch); return [...new Set([hepburn(ch), czRomaji(ch), ...Object.keys(R2K).filter(k => R2K[k] === h)])]; }
+function runStream(mode, cat, o = {}) {
+  const rows = cat === 'hira' ? HIRA : KATA, name = cat === 'hira' ? 'hiragana' : 'katakana', kind = mode === 'read' ? 'read' : 'write';
+  const chars = shuffle(rows.join('').replace(/\s/g, '').split('')), back = o.place ? 'place' : 'kana', W = 76;
+  const title = mode === 'read' ? `Type the reading of each ${name}` : `Draw the ${name} for each reading`;
+  let i = 0, right = 0, failed = false; const missed = [], isRetry = chars.map(() => false), total = chars.length;
+  const face = ch => `<b>${mode === 'read' ? ch : kanaShort(ch)}</b><small></small>`;
+  keyHandler = null; setNav(''); document.body.classList.add('focus');
+  app.innerHTML = `<div class="sess"><div class="sess-top"><button class="btn sm" data-go="${back}">✕ Quit</button><div class="bar"><i class="m" id="sb"></i></div><span class="pill" id="sn"></span></div>
+    <div class="card q"><div class="tag">${o.place ? 'Placement · ' : ''}${title}</div><div class="strip-wrap"><div class="strip ${mode === 'draw' ? 'rom' : ''}">${chars.map(ch => `<span class="si">${face(ch)}</span>`).join('')}</div></div><div id="body"></div></div></div>`;
+  const strip = $('.strip'), items = $$('.si', strip), body = $('#body');
+  const paint = () => { items.forEach((el, k) => el.classList.toggle('cur', k === i)); strip.style.transform = `translateX(calc(50% - ${(i + .5) * W}px))`; $('#sb').style.width = 100 * i / chars.length + '%'; $('#sn').textContent = `${Math.min(i + 1, chars.length)} / ${chars.length}`; };
+  function record(ok) {
+    const ch = chars[i];
+    if (!isRetry[i]) { grade(`k:${ch}:${kind}`, ok, o.place); if (ok) right++; else missed.push(ch); }
+    if (!ok && !o.place) { // a missed character comes back a few places later until you get it right
+      const at = Math.min(chars.length, i + 3 + rnd(3)), el = document.createElement('span'); el.className = 'si'; el.innerHTML = face(ch);
+      strip.insertBefore(el, items[at] || null); items.splice(at, 0, el); chars.splice(at, 0, ch); isRetry.splice(at, 0, true);
+    }
+    items[i].classList.add(ok ? 'ok' : 'bad'); $('small', items[i]).textContent = mode === 'read' ? kanaShort(ch) : ch;
+    i++; failed = false;
+    if (i >= chars.length) return end();
+    paint(); step();
+  }
+  function end() {
+    document.body.classList.remove('focus'); setNav('');
+    app.innerHTML = `<div class="sess"><div class="card center"><div class="tag pill">${title}</div><h1>${Math.round(100 * right / total)}%</h1><p class="sub">${right} of ${total} right on the first try</p>
+      ${missed.length ? `<p><b>These need work:</b></p><p class="jp" style="font-size:26px;letter-spacing:.2em">${missed.join('')}</p>` : '<p>Every single one. すごい!</p>'}
+      ${o.place ? `<p class="sub">${right} known characters are parked for a while; the ${missed.length} missed ones go into your drills.</p>` : ''}
+      <div class="row" style="justify-content:center;margin-top:16px"><button class="btn pri" id="again">Again</button><button class="btn" data-go="${back}">Back</button></div></div></div>`;
+    $('#again').onclick = () => runStream(mode, cat, o);
+  }
+  let step;
+  if (mode === 'read') {
+    body.innerHTML = `<div class="inrow"><input class="plain" id="sin" style="text-align:center" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="romaji"><button class="btn" id="dk">Don't know</button></div><div class="tr-msg" id="smsg">It moves on by itself when the reading is right – no Enter needed.</div>`;
+    const inp = $('#sin'), msg = $('#smsg'); let base = 0;
+    const reset = composing => { if (composing) base = inp.value.length; else { inp.value = ''; base = 0; } };
+    const fail = e => { failed = true; msg.innerHTML = `<b class="jp">${chars[i]}</b> = <b>${kanaShort(chars[i])}</b> – type it to continue`; msg.className = 'tr-msg bad'; reset(e && e.isComposing); inp.focus(); };
+    inp.addEventListener('input', e => {
+      const v = inp.value.slice(base).toLowerCase().replace(/\s/g, ''); if (!v) return;
+      const ch = chars[i], forms = kanaForms(ch);
+      if (forms.includes(v) || (v.length > 1 && romajiMatches(v, ch))) { const ok = !failed; msg.textContent = ''; msg.className = 'tr-msg'; reset(e.isComposing); return record(ok); }
+      if (!forms.some(f => f.startsWith(v))) fail(e);
+    });
+    $('#dk').onclick = () => fail();
+    step = () => inp.focus();
+  } else {
+    body.innerHTML = '<div id="tr"></div>';
+    step = () => { $('.tag').innerHTML = `${o.place ? 'Placement · ' : ''}Draw in ${name}: <b style="color:var(--ink);font-size:15px;text-transform:none">${kanaLabel(chars[i])}</b>`;
+      Tracer($('#tr'), chars[i], { guide: false, onDone: r => { const ok = r.hints === 0 && r.mistakes <= Math.ceil(r.strokes * .34); setTimeout(() => record(ok), 650); } }); };
+  }
+  paint(); step();
+}
+
+/* ───────────── placement: test or skip whole skills ───────────── */
+const SKILLS = [
+  ['Kana', [['hira:read', 'Hiragana → romaji', 'see あ, answer “a”', 'read:hira'], ['hira:write', 'Romaji → draw hiragana', 'see “a”, draw あ', 'draw:hira'], ['kata:read', 'Katakana → romaji', 'see ア, answer “a”', 'read:kata'], ['kata:write', 'Romaji → draw katakana', 'see “a”, draw ア', 'draw:kata'],
+    ['trans:rom', 'Whole words → Latin letters', 'exam part “Přepište do latinky”'], ['trans:kana', 'Latin letters → kana words', 'exam part “Přepište hiraganou/katakanou”']]],
+  ['Vocabulary', window.DECKS.flatMap(d => [[`vocab:${d.id}:rec`, `${d.name} – recognise`, 'pick the meaning'], [`vocab:${d.id}:prod`, `${d.name} – write`, 'type the word in kana']]).concat([['hand', 'Handwriting whole words', 'draw words without a guide']])],
+  ['Kanji', [['kanji:chars', 'Kanji characters – recognise', '一 二 三 … 人 月 日'], ['kanji:charw', 'Kanji characters – draw', ''], ['kanji:read', 'Kanji words – reading', '二人 → ふたり'], ['kanji:mean', 'Kanji words – meaning', ''], ['kanji:write', 'Kanji words – draw', 'ふたり → 二人']]],
+];
+function placePage() {
+  setNav('');
+  const row = ([g, t, d, st]) => { const cs = ALL.filter(c => c.grp === g), known = cs.filter(c => box(c.id) >= 3).length, sk = S.skip[g];
+    return `<div class="prow ${sk ? 'sk' : ''}"><div><b>${t}</b><small>${d ? d + ' · ' : ''}${sk ? 'skipped – never shown in drills' : `${known} of ${cs.length} known`}</small></div>
+      ${sk ? `<button class="btn sm" data-back="${g}">Bring back</button>` : `<button class="btn sm" data-test="${g}" data-st="${st || ''}">Test me</button><button class="btn sm" data-skip="${g}">I know it – skip</button>`}</div>`; };
+  app.innerHTML = `<p><a href="#" data-go="home">← Home</a></p><h1>Placement check</h1><p class="sub">Tell the app what you already know, skill by skill, so your daily drills only contain what you still need.
+    <b>Test me</b> runs through every item once: what you get right is parked as known (it only returns for a rare review), what you miss goes into your drills. <b>I know it – skip</b> removes the whole skill from your drills without a test; you can bring it back any time.</p>
+    ${SKILLS.map(([h, rows]) => `<h2>${h}</h2><div class="card" style="padding:4px 14px">${rows.map(row).join('')}</div>`).join('')}`;
+  $$('[data-skip]').forEach(b => b.onclick = () => { S.skip[b.dataset.skip] = 1; save(); placePage(); });
+  $$('[data-back]').forEach(b => b.onclick = () => { delete S.skip[b.dataset.back]; save(); placePage(); });
+  $$('[data-test]').forEach(b => b.onclick = () => { const g = b.dataset.test, st = b.dataset.st;
+    if (st) { const [m, c] = st.split(':'); return runStream(m, c, { place: true }); }
+    runSession(shuffle(ALL.filter(c => c.grp === g)).map(c => ({ ...c.make(), id: c.id })), 'Placement', 'place', 'place', { place: true }); });
+}
+const freeCards = (ids) => ids.map(id => ({ ...BYID[id].make(), id }));
+function kanjiExam(kind) {
+  const ws = shuffle(window.KANJI_WORDS).sort((a, b) => box(`kw:${a[0]}:${kind}`) - box(`kw:${b[0]}:${kind}`)).slice(0, 8);
+  return shuffle(ws).flatMap(w => freeCards([`kw:${w[0]}:${kind}`, `kw:${w[0]}:mean`]));
+}
+
 /* ───────────── pages ───────────── */
 const NAV = [['home', 'Home'], ['kana', 'Kana'], ['vocab', 'Vocabulary'], ['kanji', 'Kanji'], ['grammar', 'Grammar'], ['sentences', 'Sentences'], ['exam', 'Mock exam'], ['settings', 'Settings']];
-const NAV_IC = { home: '家', kana: 'あ', vocab: '語', grammar: '文', exam: '試' };
+const NAV_IC = { home: '家', kana: 'あ', vocab: '語', kanji: '字', grammar: '文', exam: '試' };
 function setNav(cur) { $('#nav').innerHTML = NAV.map(([k, t]) => `<button data-go="${k}" class="${k === cur ? 'on' : ''} ${NAV_IC[k] ? 'mp' : ''}"><span class="ic">${NAV_IC[k] || ''}</span>${t}</button>`).join(''); }
 const catF = cat => c => c.cat === cat;
 function genAcc(prefix) { const a = Object.keys(S.gen).filter(k => k.startsWith(prefix)).flatMap(k => S.gen[k]); return a.length ? Math.round(100 * a.reduce((x, y) => x + y, 0) / a.length) : null; }
@@ -548,7 +634,7 @@ const PAGES = {
     <div class="hero"><div class="card"><div class="row"><div><div class="big">${ready}%</div><div class="sub" style="margin:4px 0 0">exam readiness</div></div><span class="sp"></span><button class="btn pri" data-go="today">${all.d ? `Start today's session · ${all.d} due` : "Start today's session"}</button></div>
       <div style="margin-top:14px">${barHTML(all)}</div>
       <div class="stats"><div><b>${all.m}</b><span>mastered</span></div><div><b>${all.l}</b><span>learning</span></div><div><b>${all.total - all.m - all.l}</b><span>not started</span></div><div><b>${streak()}</b><span>day streak</span></div><div><b>${d.n}</b><span>answers today</span></div></div></div>
-      <div class="card"><b>How to ace it</b><ol style="margin:.5em 0 0;padding-left:1.2em;color:var(--mute);font-size:14.5px"><li>Do <b>today's session</b> daily – it mixes reviews with new items.</li><li>Read the <b>Grammar</b> notes once, then drill <b>Sentences</b>.</li><li>When readiness passes ~70%, sit a <b>Mock exam</b>${best !== null ? ` (best so far: ${best}%)` : ''}.</li></ol>
+      <div class="card"><b>How to ace it</b><ol style="margin:.5em 0 0;padding-left:1.2em;color:var(--mute);font-size:14.5px"><li>Do <b>today's session</b> daily – it mixes reviews with new items.</li><li>Read the <b>Grammar</b> notes once, then drill <b>Sentences</b>.</li><li>Already know some of it? Use the <a href="#" data-go="place">placement check</a> to skip it.</li><li>When readiness passes ~70%, sit a <b>Mock exam</b>${best !== null ? ` (best so far: ${best}%)` : ''}.</li></ol>
       <p class="sub" style="margin:.8em 0 0;font-size:13px">Sentence translation accuracy: ${sent === null ? '—' : sent + '%'} · ${nextNew} new items unlocked</p></div></div>
     <h2>Sections</h2><div class="grid">${CATS.map(([k, t, jp]) => { const st = catStats(catF(k)); return `<button class="tile" data-go="${{ hira: 'kana', kata: 'kana', hand: 'hand:start', trans: 'trans:start' }[k] || k}"><span class="t">${t}</span><span class="jp">${jp}</span>${barHTML(st)}<span class="n"><span>${st.m}/${st.total} mastered</span>${st.d ? `<span class="due">${st.d} due</span>` : ''}</span></button>`; }).join('')}
       <button class="tile" data-go="sentences"><span class="t">Sentence translation</span><span class="jp">ほんやく</span><span class="n">endless exam-style sentences${sent !== null ? ` · ${sent}% recent` : ''}</span></button>
@@ -558,8 +644,8 @@ const PAGES = {
   today() { runSession(todaySet(), "Today's session"); },
   kana() {
     const chart = (rows, cat) => `<div class="kgrid">${rows.map(r => [...r].map(ch => ch === ' ' ? '<span class="kc x"></span>' : `<button class="kc b${Math.min(box(`k:${ch}:read`), box(`k:${ch}:write`) || (seen(`k:${ch}:read`) ? 1 : 0))}" data-ch="${ch}">${ch}<small>${hepburn(ch)}</small></button>`).join('') + (r.length < 5 ? '<span class="kc x"></span>'.repeat(5 - r.length) : '')).join('')}</div>
-      <div class="row" style="margin-top:12px"><button class="btn pri" data-go="${cat}:start">Practise ${cat === 'hira' ? 'hiragana' : 'katakana'}</button><button class="btn sm" data-known="${cat}">I already know these</button></div>`;
-    app.innerHTML = `<h1>Kana</h1><p class="sub">Each character has two cards: <b>read it</b> and <b>write it from memory</b> with checked stroke order. Click a character to see how it is drawn. Yellow = learning, green = mastered.</p>
+      <div class="row" style="margin-top:12px"><button class="btn pri" data-go="quick:read:${cat}">Quick quiz: read</button><button class="btn pri" data-go="quick:draw:${cat}">Quick quiz: draw</button><button class="btn" data-go="${cat}:start">Guided lessons</button></div>`;
+    app.innerHTML = `<h1>Kana</h1><p class="sub">Each character has two cards: <b>read it</b> and <b>write it from memory</b> with checked stroke order. Tap a character to see how it is drawn. Yellow = learning, green = mastered. <b>Quick quiz</b> runs through the whole chart in random order: type each reading, or see the reading and draw the character. Already know some of this? <a href="#" data-go="place">Placement check →</a></p>
       <div class="cols"><div><h2>ひらがな Hiragana</h2>${chart(HIRA, 'hira')}</div><div><h2>カタカナ Katakana</h2>${chart(KATA, 'kata')}</div></div>
       <h2>Small kana & long vowels</h2><div class="kgrid wide" style="max-width:520px">${[...'ゃゅょっャュョッァィェォー'].map(ch => `<button class="kc" data-ch="${ch}">${ch}</button>`).join('')}</div>`;
     $$('[data-ch]').forEach(b => b.onclick = () => charModal(b.dataset.ch));
@@ -579,7 +665,7 @@ const PAGES = {
   },
   kanji() {
     app.innerHTML = `<h1>Kanji</h1><p class="sub">The exam's kanji section uses numbers with 人 (people), 月 (months) and 日 (days of the month) – including the irregular readings like ふたり, ついたち, よっか.</p>
-      <div class="row"><button class="btn pri" data-go="kanji:start">Practise kanji</button></div>
+      <div class="row"><button class="btn pri" data-go="kanji:start">Learn / review kanji</button><button class="btn" data-go="kx:read">Exam task: kanji → reading + meaning</button><button class="btn" data-go="kx:write">Exam task: reading → write kanji</button></div>
       <h2>Characters</h2><div class="kgrid wide" style="max-width:560px">${window.KANJI.map(k => `<button class="kc b${box(`kj:${k[0]}:write`) || box(`kj:${k[0]}:mean`)}" data-ch="${k[0]}">${k[0]}</button>`).join('')}</div>
       <h2>Words & irregular readings</h2><div class="card" style="padding:6px 12px"><table><tr><th></th><th>Kanji</th><th>Reading</th><th>Meaning</th></tr>${window.KANJI_WORDS.map(w => `<tr><td><span class="dot b${box(`kw:${w[0]}:read`)}"></span><span class="dot b${box(`kw:${w[0]}:write`)}"></span></td><td class="jp">${w[0]}</td><td class="jp">${w[1].replace('|', ' ／ ')}</td><td>${mean(w[2], w[3])}</td></tr>`).join('')}</table></div>`;
     $$('[data-ch]').forEach(b => b.onclick = () => charModal(b.dataset.ch));
@@ -606,7 +692,7 @@ const PAGES = {
     $$('[data-ex]').forEach(b => b.onclick = () => examPage(b.dataset.ex === 'new' ? buildExam() : window.EXAM2023[+b.dataset.ex]));
   },
   settings() {
-    app.innerHTML = `<h1>Settings</h1><div class="card"><b>Meanings shown in</b><div class="row" style="margin-top:8px">${[['both', 'Czech + English'], ['cz', 'Czech only'], ['en', 'English only']].map(([k, t]) => `<button class="btn ${S.set.lang === k ? 'pri' : ''}" data-lang="${k}">${t}</button>`).join('')}</div></div>
+    app.innerHTML = `<h1>Settings</h1><div class="card" style="margin-bottom:12px"><div class="row"><div><b>Placement check</b><div class="sub" style="margin:0">Test or skip skills you already know.</div></div><span class="sp"></span><button class="btn" data-go="place">Open</button></div></div><div class="card"><b>Meanings shown in</b><div class="row" style="margin-top:8px">${[['both', 'Czech + English'], ['cz', 'Czech only'], ['en', 'English only']].map(([k, t]) => `<button class="btn ${S.set.lang === k ? 'pri' : ''}" data-lang="${k}">${t}</button>`).join('')}</div></div>
       <div class="card" style="margin-top:12px"><b>Progress</b><p class="sub" style="margin:.3em 0 .8em">Progress is saved automatically in this browser. Export a backup if you want to move it to another browser or device.</p>
       <div class="row"><button class="btn" id="exp">Export backup</button><label class="btn">Import backup<input type="file" id="imp" accept=".json" hidden></label><span class="sp"></span><button class="btn" id="reset" style="color:var(--red)">Reset all progress</button></div></div>
       <p class="sub" style="margin-top:18px;font-size:13px">Stroke-order data: KanjiVG © Ulrich Apel, CC BY-SA 3.0. Vocabulary: Genki I (2nd ed.), Greetings and Lessons 1–3.</p>`;
@@ -690,6 +776,9 @@ function go(route) {
   const [a, b, c] = route.split(':');
   window.scrollTo(0, 0);
   if (a === 'sent') return runSession(Array.from({ length: 10 }, (_, i) => genCard(b === 'mix' ? (i % 2 ? 'tocz' : 'tojp') : b)()), 'Sentence translation', 'sentences', route);
+  if (a === 'quick') return runStream(b, c);
+  if (a === 'place') return placePage();
+  if (a === 'kx') return runSession(kanjiExam(b), b === 'read' ? 'Kanji → reading + meaning' : 'Reading → write kanji', 'kanji', route);
   if (a === 'numbers') return runSession(Array.from({ length: 12 }, numCard), 'Numbers, time, age', 'sentences', route);
   if (b === 'start' || c === 'start') {
     const names = { hira: 'Hiragana', kata: 'Katakana', vocab: 'Vocabulary', kanji: 'Kanji', grammar: 'Grammar', trans: 'Transcription', hand: 'Handwriting' };
