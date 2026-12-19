@@ -135,7 +135,7 @@ const KEY = 'genki-drill-v1';
 // a first correct answer goes to box 2 and comes back after 40, then 100, 250, 600, 1500.
 // From box 2 up a card only moves up if its last correct answer (c.t) was on an earlier day – a second correct answer
 // on the same day just reschedules it at the same level, so nothing becomes "mastered" in one sitting.
-const VERSION = 'v0.2';
+const VERSION = 'v0.3';
 const INT = [0, 15, 40, 100, 250, 600, 1500];
 let S = load();
 function load() {
@@ -486,10 +486,16 @@ function runSession(cards, title, back = 'home', again = 'today', opt = {}) {
   function show() {
     const c = queue[i]; let locked = false; moved = false;
     app.innerHTML = `<div class="sess"><div class="sess-top"><button class="btn sm" data-go="${back}">✕ Quit</button><div class="bar"><i class="m" style="width:${100 * i / queue.length}%"></i></div><span class="pill">${i + 1} / ${queue.length}</span></div>
-      <div class="card q"><div class="tag">${c.tag || ''} ${c.retry ? '<span class="pill red">again</span>' : ''}</div><div id="qq">${c.q || c.html || ''}</div><div id="body"></div><div id="fb"></div></div></div>`;
+      <div class="card q"><div class="tag">${c.tag || ''} ${c.retry ? '<span class="pill red">again</span>' : ''}</div><div id="qq">${c.q || c.html || ''}</div><div id="body"></div><div id="fb"></div></div>
+      ${c.kind !== 'learn' && !c.noGrade && !opt.place ? '<div class="center" style="margin-top:14px"><button class="btn sm" id="know" style="opacity:.75">I know this already ✓</button></div>' : ''}</div>`;
     const body = $('#body'), fb = $('#fb');
-    function finish(ok, o = {}) {
+    if ($('#know')) $('#know').onclick = () => { // counts as a correct answer without having to type or draw it
       if (locked) return; locked = true;
+      if (!c.retry) { answered++; right++; if (c.id) grade(c.id, true); }
+      next();
+    };
+    function finish(ok, o = {}) {
+      if (locked) return; locked = true; if ($('#know')) $('#know').remove();
       if (!c.noGrade) {
         if (!c.retry) { answered++; if (ok) right++; if (c.id) grade(c.id, ok, opt.place); }
         if (!ok) { missed.push(o.missed || (c.show ? `${c.show}` : c.answer || c.chars || '')); if (!opt.place) queue.splice(Math.min(queue.length, i + 4), 0, { ...c, retry: true, options: c.options && shuffle(c.options) }); }
