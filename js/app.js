@@ -130,21 +130,33 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-say]
 
 /* ───────────── progress store ───────────── */
 const KEY = 'genki-drill-v1';
-const DAY = 864e5, INT = [0, 10 * 60e3, DAY, 2 * DAY, 4 * DAY, 8 * DAY, 16 * DAY];
+// Review gaps per box, counted in QUESTIONS ANSWERED (S.n), not in time – so the pace follows how much you study.
+// A miss (box 1) is re-asked a few cards later in the same session and comes back after 15 more questions;
+// a first correct answer goes to box 2 and comes back after 40, then 100, 250, 600, 1500.
+// From box 2 up a card only moves up if its last correct answer (c.t) was on an earlier day – a second correct answer
+// on the same day just reschedules it at the same level, so nothing becomes "mastered" in one sitting.
+const VERSION = 'v0.2';
+const INT = [0, 15, 40, 100, 250, 600, 1500];
 let S = load();
 function load() {
   let d = {}; try { d = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { }
-  return Object.assign({ cards: {}, gen: {}, days: {}, exams: [], skip: {}, set: { lang: 'both' } }, d);
+  d = Object.assign({ cards: {}, gen: {}, days: {}, exams: [], skip: {}, set: { lang: 'both' } }, d);
+  if (d.v !== 3) { // one-time: older saves stored due dates as timestamps – convert them to question counts
+    const n = d.n = Object.values(d.days).reduce((t, x) => t + (x.n || 0), 0), now = Date.now();
+    Object.values(d.cards).forEach(c => { c.d = !c.d || c.d <= now ? n : n + INT[c.b || 0]; });
+    d.v = 3; try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) { }
+  }
+  return d;
 }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const box = id => (S.cards[id] || {}).b || 0;
 const seen = id => !!S.cards[id];
-const isDue = id => seen(id) && S.cards[id].d <= Date.now();
+const isDue = id => seen(id) && S.cards[id].d <= S.n;
 function grade(id, ok, place) {
-  const d = S.days[today()] = S.days[today()] || { n: 0, ok: 0 }; d.n++; if (ok) d.ok++;
+  const d = S.days[today()] = S.days[today()] || { n: 0, ok: 0 }; d.n++; if (ok) d.ok++; S.n++;
   if (id.startsWith('gen:')) { const g = S.gen[id] = S.gen[id] || []; g.push(ok ? 1 : 0); if (g.length > 12) g.shift(); }
-  else { const c = S.cards[id] = S.cards[id] || { b: 0, ok: 0, bad: 0 }; if (ok) { c.b = place ? Math.max(c.b, 5) : c.b === 0 ? 2 : Math.min(6, c.b + 1); c.ok++; } else { c.b = 1; c.bad++; } c.d = Date.now() + (place ? (ok ? INT[c.b] * (.6 + Math.random() * .8) : 0) : INT[c.b]); }
+  else { const c = S.cards[id] = S.cards[id] || { b: 0, ok: 0, bad: 0 }; if (ok) { c.b = place ? Math.max(c.b, 5) : c.b === 0 ? 2 : c.b >= 2 && c.t === today() ? c.b : Math.min(6, c.b + 1); c.ok++; c.t = today(); } else { c.b = 1; c.bad++; } c.d = S.n + (place ? (ok ? Math.round(INT[c.b] * (.6 + Math.random() * .8)) : 0) : INT[c.b]); }
   save();
 }
 function streak() { let n = 0; const d = new Date(); if (!S.days[today()]) d.setDate(d.getDate() - 1); for (; ;) { const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (!S.days[k]) break; n++; d.setDate(d.getDate() - 1); } return n; }
@@ -346,15 +358,15 @@ function expand(defs) { // add intro cards before brand-new items
   defs.forEach(c => { const it = !seen(c.id) && c.intro && c.intro(); if (it) out.push({ ...it, noGrade: true }); out.push({ ...c.make(), id: c.id }); });
   return out;
 }
+const REVIEW_CAP = 8;
 function practiceSet(f, n = 14) {
   let d = dueOf(f, n), nw = newOf(f, Math.max(4, n - d.length)).slice(0, Math.max(0, n - d.length));
   if (nw.length < 3 && d.length + nw.length < 6) nw = nw.concat(ALL.filter(c => f(c) && !skipped(c) && seen(c.id) && !isDue(c.id)).sort((a, b) => box(a.id) - box(b.id) || S.cards[a.id].d - S.cards[b.id].d).slice(0, n - d.length - nw.length));
   return expand([...shuffle(d), ...nw]);
 }
-function todaySet() {
-  const due = dueOf(() => true, 24);
-  const room = due.length > 16 ? .5 : 1, q = n => Math.ceil(n * room);
-  const nw = [...newOf(c => c.cat === 'hira', q(3)), ...newOf(c => c.cat === 'kata', q(3)), ...newOf(c => c.cat === 'vocab', q(6)), ...newOf(c => c.cat === 'kanji', q(3)), ...newOf(c => c.cat === 'grammar', q(3)), ...newOf(c => c.cat === 'trans', q(2)), ...newOf(c => c.cat === 'hand', 2)];
+function todaySet() { // new material first-class: a short warm-up of the most overdue reviews, then a full batch of new items
+  const nw = [...newOf(c => c.cat === 'hira', 4), ...newOf(c => c.cat === 'kata', 4), ...newOf(c => c.cat === 'vocab', 8), ...newOf(c => c.cat === 'kanji', 3), ...newOf(c => c.cat === 'grammar', 3), ...newOf(c => c.cat === 'trans', 2), ...newOf(c => c.cat === 'hand', 2)];
+  const due = dueOf(() => true, Math.max(REVIEW_CAP, 30 - nw.length)); // reviews only fill the session once new items run out
   const cards = [...expand(shuffle(due)), ...expand(nw)];
   if (Object.keys(S.cards).length >= 40) cards.push(genCard('tocz')(), genCard('tojp')(), numCard());
   return cards;
@@ -649,7 +661,7 @@ const PAGES = {
       <div class="cols"><div><h2>ひらがな Hiragana</h2>${chart(HIRA, 'hira')}</div><div><h2>カタカナ Katakana</h2>${chart(KATA, 'kata')}</div></div>
       <h2>Small kana & long vowels</h2><div class="kgrid wide" style="max-width:520px">${[...'ゃゅょっャュョッァィェォー'].map(ch => `<button class="kc" data-ch="${ch}">${ch}</button>`).join('')}</div>`;
     $$('[data-ch]').forEach(b => b.onclick = () => charModal(b.dataset.ch));
-    $$('[data-known]').forEach(b => b.onclick = () => { if (!confirm('Mark every character in this chart as known? They will only come back for occasional review.')) return; ALL.filter(catF(b.dataset.known)).forEach(c => { S.cards[c.id] = { b: 4, ok: 1, bad: 0, d: Date.now() + INT[4] * (0.5 + Math.random()) }; }); save(); go('kana'); });
+    $$('[data-known]').forEach(b => b.onclick = () => { if (!confirm('Mark every character in this chart as known? They will only come back for occasional review.')) return; ALL.filter(catF(b.dataset.known)).forEach(c => { S.cards[c.id] = { b: 4, ok: 1, bad: 0, d: S.n + Math.round(INT[4] * (0.5 + Math.random())) }; }); save(); go('kana'); });
   },
   vocab(deckId) {
     if (deckId) {
@@ -793,5 +805,6 @@ function go(route) {
 window.__drill = { imeConvert, romajiMatches, hepburn, czRomaji, G, numKana, numKanji, ALL, go, buildExam, cleanJP, kwInfo };
 go('home');
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
+$('.brand').insertAdjacentHTML('beforeend', `<span style="font-size:11px;font-weight:400;opacity:.5;margin-left:-4px">${VERSION}</span>`); // added from JS so it always reflects the script that is actually running
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => { });
 })();
